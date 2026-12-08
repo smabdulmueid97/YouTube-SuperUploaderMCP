@@ -66,6 +66,78 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 TOKENS_DIR = HERE / "tokens"
+PROJECTS_FILE = HERE / "projects.json"
+DEFAULT_PROJECT_ID = "nevo-youtube-uploader"
+
+_PROJECTS_CACHE = None
+
+
+def load_projects():
+    """The multi-project registry (projects.json), or a single-project fallback.
+
+    projects.json lists every Google Cloud project (each with its own
+    100 uploads/day Video Uploads bucket) and which project each
+    channel is linked under. No secrets live in it - only project
+    ids, names and relative client-secret paths.
+    """
+    global _PROJECTS_CACHE
+    if _PROJECTS_CACHE is not None:
+        return _PROJECTS_CACHE
+    if PROJECTS_FILE.exists():
+        with open(PROJECTS_FILE, encoding="utf-8") as f:
+            _PROJECTS_CACHE = json.load(f)
+    else:
+        _PROJECTS_CACHE = {"projects": [{"id": DEFAULT_PROJECT_ID}],
+                           "channel_projects": {}, "spare_projects": []}
+    return _PROJECTS_CACHE
+
+
+def assigned_project(slug):
+    """Which Google Cloud project a channel is linked under."""
+    return load_projects().get("channel_projects", {}).get(slug, DEFAULT_PROJECT_ID)
+
+
+def token_path_for(slug, project_id):
+    """Token file for a channel under one project.
+
+    Per-project tokens live at tokens/<project-id>/<slug>.json.
+    The old single-project file tokens/<slug>.json is the fallback
+    (it belongs to project 1).
+    """
+    per_project = TOKENS_DIR / project_id / f"{slug}.json"
+    if per_project.exists():
+        return per_project
+    return TOKENS_DIR / f"{slug}.json"
+
+
+def candidate_projects(slug):
+    """Projects to try, in order, when uploading to a channel.
+
+    The channel's assigned project first, then any other project
+    that already has a token for this channel, then project 1
+    (legacy token) if it has one.
+    """
+    ordered = [assigned_project(slug)]
+    for proj in load_projects().get("projects", []):
+        pid = proj["id"]
+        if pid not in ordered and (TOKENS_DIR / pid / f"{slug}.json").exists():
+            ordered.append(pid)
+    if (TOKENS_DIR / f"{slug}.json").exists() and DEFAULT_PROJECT_ID not in ordered:
+        ordered.append(DEFAULT_PROJECT_ID)
+    return ordered
+
+
+def is_quota_error(exc):
+    """True when a failure is a YouTube quota/rate-limit refusal.
+
+    Only these are safe to rotate to another project on: the
+    videos.insert call was refused before any upload session was
+    created, so nothing was published twice.
+    """
+    text = str(exc).lower()
+    return any(k in text for k in ("quotaexceeded", "ratelimitexceeded",
+                                   "dailylimitexceeded", "exceeded your quota",
+                                   "quota exceeded"))
 CHANNELS_FILE = HERE / "channels.json"
 REGISTRY_FILE = HERE / "uploads" / "registry.json"
 LOGS_DIR = HERE / "logs"
@@ -138,8 +210,8 @@ def log_event(slug, event, **fields):
     return record
 
 
-def load_credentials(slug):
-    """Load a channel's token, refreshing the access token if needed.
+def load_credentials(slug, project_id=None):
+    """Load a channel's token under one project, refreshing if needed.
 
     The refreshed credentials are saved back to the SAME token file
     (mode 600). Nothing is copied anywhere else.
@@ -147,18 +219,19 @@ def load_credentials(slug):
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
-    token_path = TOKENS_DIR / f"{slug}.json"
+    project_id = project_id or assigned_project(slug)
+    token_path = token_path_for(slug, project_id)
     if not token_path.exists():
-        raise UploadError(f"no token for {slug} - run auth_channel.py --channel {slug} first")
+        raise UploadError(f"no token for {slug} under project {project_id} - run auth_channel.py --channel {slug} --project {project_id} first")
     creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     if not creds.valid:
         if creds.expired and creds.refresh_token:
             creds.refresh(Request())
             token_path.write_text(creds.to_json(), encoding="utf-8")
             os.chmod(token_path, 0o600)
-            log_event(slug, "token_refreshed")
+            log_event(slug, "token_refreshed", project_id=project_id)
         else:
-            raise UploadError(f"token for {slug} is invalid and cannot refresh - re-run OAuth for this channel")
+            raise UploadError(f"token for {slug} under project {project_id} is invalid and cannot refresh - re-run OAuth for this channel")
     return creds
 
 
@@ -275,13 +348,25 @@ def find_duplicate(slug, file_hash):
     return None
 
 
-def inserts_today():
-    """How many videos.insert calls succeeded today (UTC) - quota guard."""
+def inserts_today(project_id=None):
+    """How many videos.insert calls succeeded today (UTC) - quota guard.
+
+    With a project id, counts only that project's uploads (each
+    project has its own 100/day Video Uploads bucket). Without one,
+    counts all projects. Registry records without a project_id are
+    project 1 uploads from before multi-project rotation.
+    """
     today = datetime.now(timezone.utc).date().isoformat()
-    return sum(
-        1 for rec in load_registry()["uploads"]
-        if rec.get("uploaded_at", "")[:10] == today and rec["status"] in ("uploaded", "scheduled")
-    )
+    count = 0
+    for rec in load_registry()["uploads"]:
+        if rec.get("uploaded_at", "")[:10] != today:
+            continue
+        if rec.get("status") not in ("uploaded", "scheduled"):
+            continue
+        if project_id is not None and rec.get("project_id", DEFAULT_PROJECT_ID) != project_id:
+            continue
+        count += 1
+    return count
 
 
 def _request_with_retry(method, url, **kwargs):
@@ -488,10 +573,9 @@ def upload_video(slug, video_path, title, description="", tags=None, thumbnail=N
             f"as video {duplicate['video_id']} ({duplicate['status']}) - use --force to re-upload"
         )
 
-    # Load + refresh the token, then prove it belongs to this channel.
-    creds = load_credentials(slug)
-    verify_destination(slug, creds)
-
+    # The token is loaded per attempt below (load_credentials inside
+    # _upload_attempt), so a quota refusal on one project can rotate
+    # to the next project that has a token for this channel.
     status = {"privacyStatus": privacy}
     if publish_at_utc:
         status["privacyStatus"] = "private"  # scheduled videos must start private
@@ -529,28 +613,61 @@ def upload_video(slug, video_path, title, description="", tags=None, thumbnail=N
                   metadata=metadata)
         return {"dry_run": True, "plan": plan}
 
+    # Multi-project rotation: try the channel's assigned project
+    # first; on a quota refusal, fall through to the next project
+    # that has a token for this channel. A quota refusal happens
+    # before any upload session is created, so the retry cannot
+    # publish a second copy.
+    last_quota_error = None
+    for project_id in candidate_projects(slug):
+        try:
+            return _upload_attempt(slug, video_path, title, description, tags,
+                                   thumbnail, publish_at, privacy, plan, metadata,
+                                   status, publish_at_utc, short, file_hash,
+                                   channel, project_id)
+        except UploadError as exc:
+            if is_quota_error(exc):
+                log_event(slug, "quota_rotated", project_id=project_id,
+                          error=str(exc)[:200])
+                last_quota_error = exc
+                continue
+            raise
+    raise UploadError(
+        f"every project with a token for {slug} is out of quota: {last_quota_error}"
+    )
+
+
+def _upload_attempt(slug, video_path, title, description, tags, thumbnail,
+                    publish_at, privacy, plan, metadata, status, publish_at_utc,
+                    short, file_hash, channel, project_id):
+    """One upload attempt under one Google Cloud project."""
+    # Load + refresh the token, then prove it belongs to this channel.
+    creds = load_credentials(slug, project_id)
+    verify_destination(slug, creds)
+
     if SAFE_MODE_FILE.exists():
         raise UploadError(
             "SAFE TEST MODE is on (SAFE_MODE file present) - real uploads are blocked. "
             "Dry-runs still work. Delete the SAFE_MODE file only after the user approves real uploads."
         )
 
-    today = inserts_today()
+    today = inserts_today(project_id)
     if today >= DAILY_INSERT_LIMIT:
         raise UploadError(
-            f"{today} uploads already today - the Video Uploads bucket allows 100/day per project"
+            f"{today} uploads already today under project {project_id} - "
+            "the Video Uploads bucket allows 100/day per project (quotaExceeded)"
         )
     if today >= DAILY_INSERT_WARN_AT:
-        log_event(slug, "quota_warning",
-                  detail=f"{today} uploads already today; Video Uploads bucket allows 100/day")
-    log_event(slug, "upload_started", video_file=str(video_path), file_sha256=file_hash,
+        log_event(slug, "quota_warning", project_id=project_id,
+                  detail=f"{today} uploads already today under project {project_id}; Video Uploads bucket allows 100/day")
+    log_event(slug, "upload_started", project_id=project_id, video_file=str(video_path), file_sha256=file_hash,
               title=title, is_short=short)
     try:
         video_id = _resumable_upload(creds, metadata, video_path, slug)
     except Exception as exc:  # noqa: BLE001 - log the failure, then re-raise
-        log_event(slug, "upload_failed", video_file=str(video_path), error=str(exc))
+        log_event(slug, "upload_failed", project_id=project_id, video_file=str(video_path), error=str(exc))
         raise
-    log_event(slug, "upload_succeeded", video_id=video_id, title=title, is_short=short)
+    log_event(slug, "upload_succeeded", project_id=project_id, video_id=video_id, title=title, is_short=short)
 
     # Save the registry record BEFORE the thumbnail step. A thumbnail
     # failure used to leave no record, so a retry uploaded a 2nd copy
@@ -561,6 +678,7 @@ def upload_video(slug, video_path, title, description="", tags=None, thumbnail=N
         "slug": slug,
         "channel": channel["name"],
         "channel_id": channel["channel_id"],
+        "project_id": project_id,
         "video_id": video_id,
         "video_url": f"https://www.youtube.com/watch?v={video_id}",
         "file_name": video_path.name,

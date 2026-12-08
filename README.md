@@ -360,6 +360,30 @@ variants.
   API and does not work for Shorts. This tool prepares variants and
   spreads them across channels as a proxy.
 
+## 🔁 Multi-project quota rotation
+
+One Google Cloud project gives one Video Uploads bucket: 100
+`videos.insert` calls/day. When that is not enough, add more projects
+and let the uploader rotate between them:
+
+- `projects.json` lists every project (id, name, client-secret path)
+  and maps each channel to the project it is linked under.
+  It holds no secrets — only ids and relative paths.
+- Authorize a channel under its project:
+  `python3 auth_channel.py --channel my-channel --project my-project-2`
+  (without `--project`, the channel's assigned project from
+  `projects.json` is used). The token is saved per project at
+  `tokens/<project-id>/<slug>.json`.
+- On upload, the engine tries the channel's assigned project first.
+  If YouTube refuses with a quota error (`quotaExceeded` /
+  `rateLimitExceeded`), it automatically tries the next project that
+  already has a token for that channel. A quota refusal happens
+  before any upload session is created, so the retry cannot publish
+  a second copy.
+- `verify_channels.py` checks each channel's token under its
+  assigned project (old `tokens/<slug>.json` files still work as the
+  project-1 fallback).
+
 ## 🌐 Website & OAuth publishing
 
 The home page + privacy policy live in `website/` and are deployed on

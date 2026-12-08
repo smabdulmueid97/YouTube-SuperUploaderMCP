@@ -4,12 +4,14 @@ Usage (after the OAuth flows have been run, one per channel):
     python3 verify_channels.py
     python3 verify_channels.py --channel my-channel
 
-Each token file lives at tokens/<slug>.json (mode 600, never in chat,
-docs, logs or memory) and holds the authorized-user credentials for
-that channel's OAuth flow: client_id, client_secret, refresh_token,
-scopes. The script refreshes the access token if expired, calls
-channels.list(part=snippet,contentDetails, mine=true), and checks the
-returned channel id / title / handle against channels.json.
+Each token file lives at tokens/<project-id>/<slug>.json (mode 600,
+never in chat, docs, logs or memory) and holds the authorized-user
+credentials for that channel's OAuth flow under one Google Cloud
+project: client_id, client_secret, refresh_token, scopes. The old
+single-project file tokens/<slug>.json is still accepted as the
+project-1 fallback. The script refreshes the access token if expired,
+calls channels.list(part=snippet,contentDetails, mine=true), and
+checks the returned channel id / title / handle against channels.json.
 
 No video is uploaded or published by this script. A token that returns
 a different channel is reported as MISMATCH, not silently accepted.
@@ -22,6 +24,25 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOKENS_DIR = HERE / "tokens"
 CHANNELS_FILE = HERE / "channels.json"
+PROJECTS_FILE = HERE / "projects.json"
+DEFAULT_PROJECT_ID = "nevo-youtube-uploader"
+
+
+def load_projects():
+    if PROJECTS_FILE.exists():
+        with open(PROJECTS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    return {"channel_projects": {}}
+
+
+def token_path_for(slug):
+    """(token path, project id) for a channel: its assigned project's
+    token first, the old single-project file as fallback."""
+    project_id = load_projects().get("channel_projects", {}).get(slug, DEFAULT_PROJECT_ID)
+    per_project = TOKENS_DIR / project_id / f"{slug}.json"
+    if per_project.exists():
+        return per_project, project_id
+    return TOKENS_DIR / f"{slug}.json", DEFAULT_PROJECT_ID
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
@@ -37,10 +58,10 @@ def load_expected():
 
 def verify_one(expected):
     slug = expected["slug"]
-    token_path = TOKENS_DIR / f"{slug}.json"
+    token_path, project_id = token_path_for(slug)
     if not token_path.exists():
         return {"slug": slug, "name": expected["name"], "status": "pending",
-                "detail": "no token file yet - OAuth flow not run for this channel"}
+                "detail": f"no token file yet under project {project_id} - OAuth flow not run for this channel"}
     try:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
@@ -74,7 +95,7 @@ def verify_one(expected):
         handle = ch["snippet"].get("customUrl", "")
         ok = title == expected["name"]
         return {"slug": slug, "name": expected["name"], "status": "ok" if ok else "mismatch",
-                "detail": f"channelId={ch['id']} title={title!r} handle={handle!r}"
+                "detail": f"project={project_id} channelId={ch['id']} title={title!r} handle={handle!r}"
                           + ("" if ok else f" - expected title {expected['name']!r}")}
     except Exception as exc:  # noqa: BLE001 - report, do not leak tokens
         return {"slug": slug, "name": expected["name"], "status": "fail",

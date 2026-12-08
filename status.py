@@ -83,7 +83,8 @@ def main():
           f"scheduled: {sum(r['scheduled'] for r in rows)}  "
           f"channels: {len(rows)}")
     print("Note: videos.insert has its own bucket - 100 uploads/day per project (1 unit each).")
-    print("9 uploads/day fits inside the default allowance; no quota increase needed.")
+    print("With 10 projects the uploader rotates to the next project on a quota refusal;")
+    print("9 uploads/day fits inside the default allowance of any single project.")
 
     # Static HTML dashboard (no tokens inside).
     html_rows = ""
@@ -106,7 +107,7 @@ th{{background:#f0f0f0}}code{{font-size:12px}}</style></head>
 <th>Uploaded</th><th>Scheduled</th><th>Shorts</th><th>Last event</th><th>Last video</th></tr>
 {html_rows}</table>
 <p>videos.insert has its own bucket: 100 uploads/day per project (1 unit each).
-9 uploads/day fits inside the default allowance; no quota increase needed.</p>
+With 10 projects the uploader rotates to the next project on a quota refusal; 9 uploads/day fits inside the default allowance of any single project.</p>
 </body></html>"""
     (HERE / "dashboard.html").write_text(html, encoding="utf-8")
     print("\nWrote dashboard.html")

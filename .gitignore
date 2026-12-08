@@ -25,6 +25,8 @@ dashboard.html
 SAFE_MODE
 # Local planning notes (not part of the public tool)
 cloudflare-supabase-plan.md
+# Private connection-pack note (for the user's own AIs, never public)
+SETUP-FOR-AI.md
 # Environment files with keys
 .env
 .env.*
