@@ -1,5 +1,4 @@
-"""Build the Cloudflare `execute` arguments for deploying the two website
-files to a Cloudflare Pages project (Direct Upload flow).
+"""Build the Cloudflare `execute` arguments for deploying the website files
 
 Set the project name and account ID before running:
   export CLOUDFLARE_ACCOUNT_ID="<account id>"   # find it in the Cloudflare dashboard, Account Home
@@ -26,7 +25,7 @@ PROJECT = os.environ.get("CLOUDFLARE_PAGES_PROJECT", "your-pages-project")
 WEBSITE = Path(__file__).resolve().parent / "website"
 
 files = {}
-for name in ("index.html", "privacy.html"):
+for name in ("index.html", "privacy.html", "oauth-callback.html"):
     data = (WEBSITE / name).read_bytes()
     files["/" + name] = {
         "md5": hashlib.md5(data).hexdigest(),

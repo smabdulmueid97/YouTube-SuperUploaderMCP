@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouTube uploader — sign-in complete</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 640px; margin: 0 auto; padding: 2em 1.2em; line-height: 1.6; color: #222; }
+  code { background: #f2f2f2; padding: 0.15em 0.4em; border-radius: 4px; word-break: break-all; }
+  #code-box { background: #f2f2f2; border: 1px solid #ccc; border-radius: 8px; padding: 1em; word-break: break-all; font-family: monospace; font-size: 0.95em; }
+  .error { background: #fdecea; border: 1px solid #e0a3a3; border-radius: 8px; padding: 1em; }
+  button { font-size: 1em; padding: 0.5em 1em; border-radius: 6px; border: 1px solid #888; background: #fff; cursor: pointer; }
+</style>
+</head>
+<body>
+<!--
+  OAuth callback for the private YouTube-SuperUploaderMCP tool.
+  Google redirects here after the channel owner signs in and picks a
+  channel. This page only reads the ?code= value out of its own URL
+  and shows it on screen so it can be pasted back into the uploader's
+  auth script. It sends the code nowhere, stores nothing, and logs
+  nothing. The auth script (auth_channel_manual.py) exchanges the
+  pasted code for a token on the owner's own machine.
+-->
+<h1>Sign-in complete</h1>
+<div id="ok" hidden>
+  <p>Google sent back a one-time code. Copy it and paste it into the
+  uploader's sign-in script — that script turns the code into the
+  channel token. The code works once and expires in a few minutes.</p>
+  <p id="code-box"></p>
+  <p><button id="copy" type="button">Copy code</button></p>
+  <p>You can close this tab after pasting the code.</p>
+</div>
+<div id="err" class="error" hidden>
+  <p><strong>Sign-in did not complete.</strong></p>
+  <p id="err-text"></p>
+  <p>Go back and try the sign-in link again.</p>
+</div>
+<div id="none" hidden>
+  <p>No code in this page's address. Open this page only through the
+  Google sign-in link from the uploader.</p>
+</div>
+<script>
+  const params = new URLSearchParams(location.search);
+  const code = params.get("code");
+  const error = params.get("error");
+  if (code) {
+    document.getElementById("ok").hidden = false;
+    document.getElementById("code-box").textContent = code;
+    document.getElementById("copy").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(code); }
+      catch (e) {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById("code-box"));
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      }
+    });
+  } else if (error) {
+    document.getElementById("err").hidden = false;
+    document.getElementById("err-text").textContent =
+      "Google reported: " + error +
+      (params.get("error_description") ? " — " + params.get("error_description") : "");
+  } else {
+    document.getElementById("none").hidden = false;
+  }
+</script>
+</body>
+</html>
