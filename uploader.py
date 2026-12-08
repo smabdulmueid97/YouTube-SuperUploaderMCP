@@ -142,13 +142,12 @@ CHANNELS_FILE = HERE / "channels.json"
 REGISTRY_FILE = HERE / "uploads" / "registry.json"
 LOGS_DIR = HERE / "logs"
 SCOPES = [
-    # FULL YouTube permission set (2026-11-27, user instruction: 100%, leave
-    # nothing behind). All 7 YouTube Data API v3 scopes from
-    # developers.google.com/youtube/v3/guides/authentication + both YouTube
-    # Analytics API scopes = 9 total. The two youtubepartner scopes are for
-    # CMS content partners; this account is not one, so those permissions
-    # simply do nothing usable, but they are included per the user's
-    # instruction so no future feature needs another re-authorization round.
+    # FULL 9-scope set (2026-12-08, user instruction: approve all
+    # permissions, leave nothing behind). Every token must grant all 9
+    # or refresh fails with invalid_scope: Google only refreshes the
+    # scopes the token was granted, so the code must request exactly
+    # what the tokens hold. During the switch-over, 5-scope tokens
+    # fail refresh until they are re-authorised with all 9.
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
     "https://www.googleapis.com/auth/youtube.readonly",

@@ -23,16 +23,17 @@ Setup per project (once, in Google Cloud Console):
   3. Download its JSON and save it (mode 600) as
      projects/<project-id>/client_secret_web.json
      (the Desktop client_secret.json is NOT used by this script).
-  4. The OAuth consent screen for the project must list the scopes
-     below. Projects 2-10 were created with exactly these 5 scopes.
+  4. The OAuth consent screen for the project lists the scopes below.
+     Projects 2-10 were created listing only 5 scopes; the full 9 are
+     requested anyway per the user's 2026-12-08 instruction (approve
+     all permissions, leave nothing behind) and the flow is tested on
+     link 9 of the matrix run — if Google refuses the extra scopes,
+     they must first be added to each project's consent screen.
 
-Scopes: only the 5 the new projects' consent screens carry, and the
-only ones uploading actually needs (videos.insert, thumbnails.set,
-channels.list). The old 9-scope set included two youtubepartner scopes
-for CMS content partners (this account is not one) and two others the
-uploader never calls; requesting scopes the consent screen does not
-list makes Google refuse the flow, so they are deliberately left out.
-Project 1 tokens keep their 9 scopes and keep working.
+Scopes: the FULL 9-scope set (see SCOPES below). The old note that
+requesting unlisted scopes makes Google refuse the flow is
+unverified — link 9 tests it live. Project 1 tokens already hold
+all 9 scopes and keep working.
 
 What it does:
   1. Prints the Google sign-in URL. Open it, sign in as the manager
@@ -56,13 +57,22 @@ DEFAULT_PROJECT_ID = "nevo-youtube-uploader"
 TOKENS_DIR = HERE / "tokens"
 REDIRECT_URI = "https://nevo-youtube-uploader.pages.dev/oauth-callback.html"
 
-# The 5 scopes the new projects' consent screens carry. See module docstring.
+# The FULL 9-scope set (2026-12-08, user instruction: approve all
+# permissions, leave nothing behind). Every token must grant all 9.
+# NOTE: projects 2-10 consent screens were created listing only 5
+# scopes; requesting the extra 4 is being tested on link 9 of the
+# matrix run — if Google refuses, the 4 scopes must first be added
+# to each project's consent screen in Cloud Console.
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube",
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/yt-analytics.readonly",
     "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/youtube.channel-memberships.creator",
+    "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
+    "https://www.googleapis.com/auth/youtubepartner",
+    "https://www.googleapis.com/auth/youtubepartner-channel-audit",
 ]
 
 
